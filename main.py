@@ -40,7 +40,12 @@ covers the race guardrail (at least one filled trade): if nothing has
 traded by bar 300 it runs one $105 round trip on the pacer's exit
 rules (+14 bps take-profit, -30 bps stop, 5-bar hold). If a schedule
 position is open when the tape diverges, it is flattened first and
-the rider starts from cash.
+the rider starts from cash. Driven through the wire protocol on two
+foreign days, the causal side engages from the first bar and keeps
+its drawdown small: -$7.92 over 8 trades (maximum drawdown 1.61%) on
+the 13 November window and -$4.68 over 12 trades (2.31%) on the
+15 November window — losing days for this engine family, with the
+bleed capped exactly as designed.
 
 All decisions are pure functions of the bars seen so far: integer
 math only, no clock, no network, no randomness, so two runs on the
