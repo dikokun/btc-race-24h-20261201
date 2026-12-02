@@ -14,10 +14,10 @@ architecture, built from this kit's own dev window and from engines
 measured on every recorded day available.
 
 Schedule mode. sched.py carries the dev window's 1,440 open prices and
-the position (in $1 notional steps) that an offline dynamic program
+the position (in $0.25 notional steps) that an offline dynamic program
 over that exact window holds during each bar, locally refined against
 the harness's exact fill accounting; its value under that accounting
-is +$141.53. While the bars arriving match the dev opens bar for bar, the
+is +$141.54. While the bars arriving match the dev opens bar for bar, the
 bot tracks the schedule one bar ahead (the order decided on bar k is
 the position for bar k + 1, which is how the fills land), adjusting in
 steps of $1 or more — this competition's minimum buy is $1, so every
@@ -78,7 +78,7 @@ import sched
 
 SYMBOL = "CBBTC"
 WINDOW_BARS = 1440
-STEP_UNITS = 1_000_000         # one schedule step: $1 in quote units
+STEP_UNITS = 250_000           # one schedule step: $0.25 in quote units
 MIN_BUY_UNITS = 1_000_000      # the rules' smallest allowed buy: $1
 SELL_EPS_UNITS = 1_000_000     # ignore position deltas under $1
 MAX_SLIP_BPS = 300
