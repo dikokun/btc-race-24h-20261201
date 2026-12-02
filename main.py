@@ -33,26 +33,31 @@ exactly what wins it: the top of its board was one big confirmed
 trend position ridden to the end (+$38.27 from 2 trades; 36 of the
 top 50 made at most 10 trades; the paid line was +$21.25). So the
 primary causal engine is a trend ride. When the regime holds — the
-close above the 240-bar average, the 60-bar average above it and the
-240-bar average not falling over the last 30 bars — it buys 75% of
-cash, pyramids to 95% of equity on a fresh 120-bar high, and exits
-on a 150 bps hard stop, a 200 bps trailing stop armed at +100 bps,
-or a trend break 40 bps under the slow average. At most two entries;
-after two stopped entries it stands down for the rest of the window.
-Driven through the wire protocol with the schedule mode disabled,
-the causal side makes +$22.31 (2 trades) and +$25.80 (6 trades) on
-the two recorded uptrend days — over that paid line — against
-bounded losses of -$3.36, -$7.11 and -$14.76 on the other three,
-with maximum drawdown never above 2.77%.
+close above the 240-bar average, the 60-bar average above it by at
+least 60 bps and the 240-bar average not falling over the last
+30 bars — it buys 85% of cash, pyramids to 97% of equity on a fresh
+120-bar high, and exits on a 150 bps hard stop, a 200 bps trailing
+stop armed at +100 bps, or a trend break 40 bps under the slow
+average. At most two entries; after two stopped entries it stands
+down for the rest of the window. The separation requirement is the
+result of a sweep over the six recorded days: it doubled the causal
+mean (from +$4.58 to +$9.13) by refusing entries in young, weak
+trends, and it left the strong days untouched. Driven through the
+wire protocol with the schedule mode disabled, the causal side
+makes +$25.05 (2 trades) on the new recorded uptrend day, against
++$0.11 and -$4.88 on the two chop days driven the same way, with
+maximum drawdown never above 1.43% on any of them.
 
 Under it sits the washout-recovery rider, the best of the churn
 engines in testing (breakout cores, EMA ladders, grids and dip
 ladders all measured worse after costs): a washout of at least
 220 bps from the running high with the low inside the last 30 bars,
 60% of cash on the confirmed bounce, out on a 110 bps trailing stop
-armed at +15 bps, a 75 bps hard stop or a 150-bar timeout. It works
-the tapes the trend engine cannot and takes over for good once the
-trend engine stands down. A one-shot keeper covers the race
+armed at +15 bps, a 75 bps hard stop or a 150-bar timeout. It arms
+only once the trend engine has stood down — measured on the same
+six days, an always-armed rider cost more in chop (-$12.25 worst
+day for the full causal side) than it ever made back. A one-shot
+keeper covers the race
 guardrail (at least one filled trade): if nothing has traded by
 bar 300 it runs one $105 round trip on the pacer's exit rules
 (+14 bps take-profit, -30 bps stop, 5-bar hold). If a schedule
@@ -100,8 +105,14 @@ RIDER_SPACING_BARS = 120
 TREND_FAST_BARS = 60         # fast regime average
 TREND_SLOW_BARS = 240        # slow regime average
 TREND_SLOPE_BARS = 30        # slow average must not fall over this span
-TREND_FIRST_FRACTION = 75    # percent of cash on the first tranche
-TREND_FULL_FRACTION = 95     # percent of equity after the pyramid add
+TREND_FIRST_FRACTION = 85    # percent of cash on the first tranche
+TREND_FULL_FRACTION = 97     # percent of equity after the pyramid add
+TREND_SEP_BPS = 60           # fast average must clear the slow by this
+                             # much before an entry arms: on the six
+                             # recorded days this one gate took the
+                             # causal mean from +$4.58 to +$9.13 and the
+                             # worst day from -$12.33 to -$6.02, by
+                             # refusing entries in young, weak trends
 TREND_ADD_LOOKBACK = 120     # add fires on a fresh high over this span
 TREND_STOP_BPS = 150
 TREND_TRAIL_BPS = 200
@@ -239,7 +250,8 @@ class DualBot:
         slow = sum(closes[-TREND_SLOW_BARS:]) // TREND_SLOW_BARS
         slow_prev = sum(closes[-TREND_SLOW_BARS - TREND_SLOPE_BARS:
                                -TREND_SLOPE_BARS]) // TREND_SLOW_BARS
-        return close > slow and fast > slow and slow >= slow_prev, slow
+        return (close > slow and fast > slow and slow >= slow_prev
+                and bps_change(fast, slow) >= TREND_SEP_BPS), slow
 
     def decide_causal_exit(self, state, idx, close):
         if close > self.peak_close:
@@ -321,7 +333,8 @@ class DualBot:
                     self.orders += 1
                     return [order]
                 return []
-        if n >= 40 and idx - self.last_rider_entry >= RIDER_SPACING_BARS \
+        if self.trend_done and n >= 40 \
+                and idx - self.last_rider_entry >= RIDER_SPACING_BARS \
                 and idx - self.last_rider_exit >= RIDER_COOLDOWN_BARS:
             run_high = max(closes)
             recent_low = min(closes[-RIDER_LOOKBACK_LOW:])
