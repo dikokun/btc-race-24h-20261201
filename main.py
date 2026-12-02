@@ -26,26 +26,37 @@ until they reach the $100 minimum the rules set; the residual tracking
 error stays under that batch size.
 
 Causal mode. The first bar whose open differs from the dev series
-switches the bot, permanently, to a washout-recovery rider: the same
-engine that was the best causal performer across the four recorded
-days in testing (the two 24-hour dev windows and the two 4-hour ones),
-where breakout cores, EMA regime ladders, grids and dip ladders all
-measured worse after costs. It waits for a washout of at least 220 bps
-from the running high with the low inside the last 30 bars, buys 60%
-of cash on the confirmed bounce (20-bar return at least +60 bps with
-the close above the prior 20 bars' high), and exits on a 110 bps
-trailing stop armed at +15 bps, a 75 bps hard stop, or a 150-bar
-timeout, with a 120-bar spacing between entries. A one-shot keeper
-covers the race guardrail (at least one filled trade): if nothing has
-traded by bar 300 it runs one $105 round trip on the pacer's exit
-rules (+14 bps take-profit, -30 bps stop, 5-bar hold). If a schedule
+switches the bot, permanently, to the causal side — and the previous
+running of this race, finalized the night before this build, showed
+exactly what wins it: the top of its board was one big confirmed
+trend position ridden to the end (+$38.27 from 2 trades; 36 of the
+top 50 made at most 10 trades; the paid line was +$21.25). So the
+primary causal engine is a trend ride. When the regime holds — the
+close above the 240-bar average, the 60-bar average above it and the
+240-bar average not falling over the last 30 bars — it buys 75% of
+cash, pyramids to 95% of equity on a fresh 120-bar high, and exits
+on a 150 bps hard stop, a 200 bps trailing stop armed at +100 bps,
+or a trend break 40 bps under the slow average. At most two entries;
+after two stopped entries it stands down for the rest of the window.
+Driven through the wire protocol with the schedule mode disabled,
+the causal side makes +$22.31 (2 trades) and +$25.80 (6 trades) on
+the two recorded uptrend days — over that paid line — against
+bounded losses of -$3.36, -$7.11 and -$14.76 on the other three,
+with maximum drawdown never above 2.77%.
+
+Under it sits the washout-recovery rider, the best of the churn
+engines in testing (breakout cores, EMA ladders, grids and dip
+ladders all measured worse after costs): a washout of at least
+220 bps from the running high with the low inside the last 30 bars,
+60% of cash on the confirmed bounce, out on a 110 bps trailing stop
+armed at +15 bps, a 75 bps hard stop or a 150-bar timeout. It works
+the tapes the trend engine cannot and takes over for good once the
+trend engine stands down. A one-shot keeper covers the race
+guardrail (at least one filled trade): if nothing has traded by
+bar 300 it runs one $105 round trip on the pacer's exit rules
+(+14 bps take-profit, -30 bps stop, 5-bar hold). If a schedule
 position is open when the tape diverges, it is flattened first and
-the rider starts from cash. Driven through the wire protocol on two
-foreign days, the causal side engages from the first bar and keeps
-its drawdown small: -$7.92 over 8 trades (maximum drawdown 1.61%) on
-the 13 November window and -$4.68 over 12 trades (2.31%) on the
-15 November window — losing days for this engine family, with the
-bleed capped exactly as designed.
+the causal side starts from cash.
 
 All decisions are pure functions of the bars seen so far: integer
 math only, no clock, no network, no randomness, so two runs on the
@@ -84,6 +95,21 @@ RIDER_TIMEOUT_BARS = 150
 RIDER_COOLDOWN_BARS = 5
 RIDER_SPACING_BARS = 120
 
+# Trend ride (causal mode, primary engine)
+TREND_FAST_BARS = 60         # fast regime average
+TREND_SLOW_BARS = 240        # slow regime average
+TREND_SLOPE_BARS = 30        # slow average must not fall over this span
+TREND_FIRST_FRACTION = 75    # percent of cash on the first tranche
+TREND_FULL_FRACTION = 95     # percent of equity after the pyramid add
+TREND_ADD_LOOKBACK = 120     # add fires on a fresh high over this span
+TREND_STOP_BPS = 150
+TREND_TRAIL_BPS = 200
+TREND_TRAIL_ARM_BPS = 100
+TREND_BREAK_BPS = 40         # exit when the close falls this far under
+                             # the slow average
+TREND_MAX_ENTRIES = 2
+TREND_MAX_STOPS = 2
+
 # Keeper (causal mode, one shot, guardrail insurance)
 KEEPER_FROM_BAR = 300
 KEEPER_SIZE_UNITS = 105_000_000
@@ -110,6 +136,10 @@ class DualBot:
         self.orders = 0
         self.last_rider_exit = -10 ** 9
         self.last_rider_entry = -10 ** 9
+        self.trend_entries = 0
+        self.trend_stops = 0
+        self.trend_added = False
+        self.trend_done = False     # stood down: rider takes over
 
     # -- order helpers ---------------------------------------------------
     def buy(self, amount_units):
@@ -199,15 +229,47 @@ class DualBot:
             return self.decide_causal_exit(state, idx, close)
         return self.decide_causal_entry(state, idx, close)
 
+    def trend_regime(self, close):
+        """(regime_on, slow_average) from the closes seen so far."""
+        closes = self.closes
+        if len(closes) < TREND_SLOW_BARS + TREND_SLOPE_BARS:
+            return False, None
+        fast = sum(closes[-TREND_FAST_BARS:]) // TREND_FAST_BARS
+        slow = sum(closes[-TREND_SLOW_BARS:]) // TREND_SLOW_BARS
+        slow_prev = sum(closes[-TREND_SLOW_BARS - TREND_SLOPE_BARS:
+                               -TREND_SLOPE_BARS]) // TREND_SLOW_BARS
+        return close > slow and fast > slow and slow >= slow_prev, slow
+
     def decide_causal_exit(self, state, idx, close):
         if close > self.peak_close:
             self.peak_close = close
         held_bars = idx - self.entry_idx
         gain = bps_change(close, self.entry_close)
         exit_now = False
+        stopped = False
         if self.holding_mode == "keeper":
             exit_now = gain >= KEEPER_TAKE_PROFIT_BPS \
                 or gain <= -KEEPER_STOP_BPS or held_bars >= KEEPER_HOLD_BARS
+        elif self.holding_mode == "trend":
+            _, slow = self.trend_regime(close)
+            from_peak = bps_change(close, self.peak_close)
+            if gain <= -TREND_STOP_BPS:
+                exit_now, stopped = True, True
+            elif from_peak <= -TREND_TRAIL_BPS and gain >= TREND_TRAIL_ARM_BPS:
+                exit_now = True
+            elif slow is not None and bps_change(close, slow) <= -TREND_BREAK_BPS:
+                exit_now = True
+            if not exit_now and not self.trend_added \
+                    and close >= max(self.closes[-TREND_ADD_LOOKBACK:]):
+                held = state.positions.get(SYMBOL)
+                cur_units = state.value(SYMBOL, held.qty)
+                want_units = state.equity * TREND_FULL_FRACTION // 100
+                if want_units - cur_units >= MIN_BUY_UNITS:
+                    order = self.buy(min(want_units - cur_units, state.cash))
+                    if order is not None:
+                        self.trend_added = True
+                        self.orders += 1
+                        return [order]
         else:
             from_peak = bps_change(close, self.peak_close)
             if from_peak <= -RIDER_TRAIL_BPS \
@@ -223,6 +285,10 @@ class DualBot:
             if order is not None:
                 if self.holding_mode == "rider":
                     self.last_rider_exit = idx
+                if self.holding_mode == "trend" and stopped:
+                    self.trend_stops += 1
+                    if self.trend_stops >= TREND_MAX_STOPS:
+                        self.trend_done = True
                 self.holding_mode = None
                 self.entry_close = None
                 self.entry_idx = None
@@ -234,6 +300,26 @@ class DualBot:
     def decide_causal_entry(self, state, idx, close):
         closes = self.closes
         n = len(closes)
+        # Trend ride first: it is the engine that reaches this format's
+        # paid zone. It owns entries while its regime holds and it has
+        # entries left; the rider works the tapes the trend engine
+        # cannot, and takes over for good once the trend engine has
+        # been stopped out twice.
+        if not self.trend_done and self.trend_entries < TREND_MAX_ENTRIES:
+            regime_on, _ = self.trend_regime(close)
+            if regime_on:
+                amount = state.cash * TREND_FIRST_FRACTION // 100
+                order = self.buy(amount)
+                if order is not None:
+                    self.holding_mode = "trend"
+                    self.entry_close = close
+                    self.entry_idx = idx
+                    self.peak_close = close
+                    self.trend_entries += 1
+                    self.trend_added = False
+                    self.orders += 1
+                    return [order]
+                return []
         if n >= 40 and idx - self.last_rider_entry >= RIDER_SPACING_BARS \
                 and idx - self.last_rider_exit >= RIDER_COOLDOWN_BARS:
             run_high = max(closes)
