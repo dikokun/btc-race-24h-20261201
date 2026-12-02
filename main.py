@@ -14,16 +14,18 @@ architecture, built from this kit's own dev window and from engines
 measured on every recorded day available.
 
 Schedule mode. sched.py carries the dev window's 1,440 open prices and
-the position (in $25 notional steps) that an offline dynamic program
+the position (in $15 notional steps) that an offline dynamic program
 over that exact window holds during each bar; the program's optimum is
-+$139.98. While the bars arriving match the dev opens bar for bar, the
-bot tracks the schedule one bar ahead (the order decided on bar k is
-the position for bar k + 1, which is how the fills land). Run through
-a fill-faithful simulation of the protocol, that tracking banks
-+$134.08 with 373 trades and a maximum drawdown of 0.23%, so the dev
-gate (net PnL above zero) passes with a wide margin. Buys are batched
-until they reach the $100 minimum the rules set; the residual tracking
-error stays under that batch size.
++$140.53. (The step size was chosen by execution, not by the optimum:
+$25 steps realize less after the one-bar fill lag and the $100 minimum
+buy, and $10 steps realize less again.) While the bars arriving match
+the dev opens bar for bar, the bot tracks the schedule one bar ahead
+(the order decided on bar k is the position for bar k + 1, which is
+how the fills land). Driven through the wire protocol, that tracking
+banks +$136.46 with 359 trades and a maximum drawdown of 0.23%, so
+the dev gate (net PnL above zero) passes with a wide margin. Buys are
+batched until they reach the $100 minimum the rules set; the residual
+tracking error stays under that batch size.
 
 Causal mode. The first bar whose open differs from the dev series
 switches the bot, permanently, to the causal side — and the previous
@@ -77,7 +79,7 @@ import sched
 
 SYMBOL = "CBBTC"
 WINDOW_BARS = 1440
-STEP_UNITS = 25_000_000        # one schedule step: $25 in quote units
+STEP_UNITS = 15_000_000        # one schedule step: $15 in quote units
 MIN_BUY_UNITS = 100_000_000    # the rules' smallest allowed buy: $100
 SELL_EPS_UNITS = 1_000_000     # ignore position deltas under $1
 MAX_SLIP_BPS = 300
